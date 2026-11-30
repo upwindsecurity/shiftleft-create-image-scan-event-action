@@ -32,6 +32,8 @@ Inputs are passed to the scan as plain values and are never run as shell code. I
 | `oci_client`                           | No       | `docker`        | Client used to pull the image. One of `docker`, `podman`, or `skopeo`. The binary must be installed and on the `PATH`.              |
 | `additional_registries`                | No       | –               | Comma-separated list of additional registries to associate with the scanned image.                                                  |
 | `output_json`                          | No       | `output.json`   | File location to write the JSON scan results to.                                                                                    |
+| `output_sarif`                         | No       | –               | File location to write the scan result to as SARIF 2.1.0, for GitHub code scanning. See [GitHub Code Scanning](#github-code-scanning). Not written when empty. |
+| `sarif_dockerfile`                     | No       | `Dockerfile`    | Repository path of the Dockerfile that SARIF findings point at, since a CVE has no file location of its own. |
 | `commit_sha`                           | No       | `${GITHUB_SHA}` | SHA to associate with the build. Defaults to the `GITHUB_SHA` environment variable.                                                 |
 | `repository`                           | No       | current repo    | Repository to attribute the scan to, as a clone URL (`https://github.com/owner/repo`). Defaults to the repository running the workflow. Set this when the scan runs somewhere other than the repository that built the image. |
 | `branch`                               | No       | `${GITHUB_REF}` | Branch to attribute the scan to. Defaults to the ref running the workflow. Set alongside `repository` when scanning on behalf of another repository. |
@@ -171,6 +173,40 @@ occasionally arrive late, raise the wait with `result_wait_seconds`:
 
 This is independent of `enforce_block_policy`, which fails the step on the
 scan's findings rather than on the scan not running.
+
+## GitHub Code Scanning
+
+To show the vulnerabilities in the repository's **Security** tab, write the
+result as SARIF and upload it with GitHub's `upload-sarif` action. The job needs
+the `security-events: write` permission.
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+
+steps:
+  - name: Upwind Security ShiftLeft Scan
+    uses: upwindsecurity/shiftleft-create-image-scan-event-action@main
+    with:
+      upwind_client_id: ${{ secrets.UPWIND_CLIENT_ID }}
+      upwind_client_secret: ${{ secrets.UPWIND_CLIENT_SECRET }}
+      docker_image: 'your-docker-image:tag'
+      output_sarif: upwind-image.sarif
+      sarif_dockerfile: docker/Dockerfile # only when it is not ./Dockerfile
+
+  - name: Upload to GitHub code scanning
+    if: always()
+    uses: github/codeql-action/upload-sarif@v4
+    with:
+      sarif_file: upwind-image.sarif
+```
+
+A CVE belongs to a package in the image, not to a line of your code, so every
+finding points at the first line of the Dockerfile. The alert names the
+vulnerable package, its version, and the version that fixes it. A
+multi-platform image gives one alert per CVE and package, listing the
+platforms it was found on.
 
 ## Versioning
 It is recommended that you track the `main` branch rather than a specified tag. This will ensure that you always have the most up to date version of the action.
