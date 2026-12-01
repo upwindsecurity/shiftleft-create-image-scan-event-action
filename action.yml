@@ -32,6 +32,18 @@ inputs:
     description: File location to write JSON output to
     default: "output.json"
     type: string
+  output_sarif:
+    description: >-
+      File location to write the scan result to as SARIF 2.1.0, for
+      github/codeql-action/upload-sarif and the repository's Security tab.
+      Not written when empty.
+    required: false
+  sarif_dockerfile:
+    description: >-
+      Repository path of the Dockerfile that SARIF findings point at, since a
+      CVE has no file location of its own. Defaults to the CLI's own default,
+      Dockerfile at the repository root.
+    required: false
   commit_sha:
     description: SHA to be associated with the build. By default this uses the $GITHUB_SHA environmental variable
     default: ${GITHUB_SHA}
@@ -209,6 +221,8 @@ runs:
       shell: bash
       env:
         OUTPUT_JSON: ${{ inputs.output_json }}
+        OUTPUT_SARIF: ${{ inputs.output_sarif }}
+        INPUT_SARIF_DOCKERFILE: ${{ inputs.sarif_dockerfile }}
         MAIN_BRANCH: ${{ inputs.main_branch }}
         PR_ID: ${{ inputs.pr_id }}
         PR_LINK: ${{ inputs.pr_link }}
@@ -276,6 +290,12 @@ runs:
             exit 1
           fi
           EXTRA_ARGS+=(--result-wait-seconds="$INPUT_RESULT_WAIT_SECONDS")
+        fi
+        if [ -n "$OUTPUT_SARIF" ]; then
+          EXTRA_ARGS+=(--output-sarif="$OUTPUT_SARIF")
+        fi
+        if [ -n "$INPUT_SARIF_DOCKERFILE" ]; then
+          EXTRA_ARGS+=(--sarif-dockerfile="$INPUT_SARIF_DOCKERFILE")
         fi
 
         # CI pipeline context from GitHub Actions' predefined variables.

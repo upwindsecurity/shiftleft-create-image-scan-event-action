@@ -71,6 +71,7 @@ for payload in "x\$(touch $MARK)" "x\`touch $MARK\`" "x\"; touch $MARK; echo \""
     INPUT_BLOCK_ON="$payload" INPUT_GITHUB_TOKEN="$payload" INPUT_PR_NUMBER="$payload"
     INPUT_REPO_NAME="$payload" MAIN_BRANCH="$payload" PR_ID="$payload" PR_LINK="$payload"
     GH_TOKEN="$payload" REPO="$payload" PR_NUMBER="$payload" UPWIND_URI="$payload"
+    OUTPUT_SARIF="$payload" INPUT_SARIF_DOCKERFILE="$payload"
   )
 
   run_step "validate [$payload]" "$(step_file 'Validate required inputs')" "${P[@]}" INPUT_ADD_COMMENT=true
@@ -123,5 +124,19 @@ for wait in 0 -5 1.5 300s "300 --debug" "x\$(touch $MARK)"; do
     ok "result wait [$wait] rejected"
   fi
 done
+
+# output_sarif / sarif_dockerfile: passed only when set, so older CLI binaries keep working.
+run_step "scan without sarif" "$SCAN_STEP" OUTPUT_JSON=out.json FAIL_ON_SCAN_ERROR=false \
+  || bad "scan step failed: $(cat "$WORK/out")"
+grep -q -- '--output-sarif\|--sarif-dockerfile' "$WORK/shiftleft_args" \
+  && bad "sarif flags passed when unset: $(cat "$WORK/shiftleft_args")" \
+  || ok "sarif flags omitted when unset"
+run_step "scan with sarif" "$SCAN_STEP" OUTPUT_JSON=out.json FAIL_ON_SCAN_ERROR=false \
+  OUTPUT_SARIF=upwind.sarif INPUT_SARIF_DOCKERFILE=build/Dockerfile \
+  || bad "scan step failed: $(cat "$WORK/out")"
+grep -qxF -- '--output-sarif=upwind.sarif' "$WORK/shiftleft_args" && ok "output sarif passed to the CLI" \
+  || bad "output sarif not passed: $(cat "$WORK/shiftleft_args")"
+grep -qxF -- '--sarif-dockerfile=build/Dockerfile' "$WORK/shiftleft_args" && ok "sarif dockerfile passed to the CLI" \
+  || bad "sarif dockerfile not passed: $(cat "$WORK/shiftleft_args")"
 
 exit "$fail"
