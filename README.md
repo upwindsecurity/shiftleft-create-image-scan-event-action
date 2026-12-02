@@ -29,6 +29,7 @@ Inputs are passed to the scan as plain values and are never run as shell code. I
 | `docker_user`                          | No       | –               | Username for authenticating to the Docker registry.                                                                                 |
 | `docker_password`                      | No       | –               | Password for authenticating to the Docker registry.                                                                                 |
 | `pull_image`                           | No       | `true`          | Whether to pull the image. Set to `false` if the image is already available locally.                                                |
+| `oci_layout`                           | No       | –               | Directory holding an OCI image layout to scan instead of pulling the image. Every platform in the layout gets its own scan. See [Scanning a multi-platform image built on the runner](#scanning-a-multi-platform-image-built-on-the-runner). |
 | `oci_client`                           | No       | `docker`        | Client used to pull the image. One of `docker`, `podman`, or `skopeo`. The binary must be installed and on the `PATH`.              |
 | `additional_registries`                | No       | –               | Comma-separated list of additional registries to associate with the scanned image.                                                  |
 | `output_json`                          | No       | `output.json`   | File location to write the JSON scan results to.                                                                                    |
@@ -173,6 +174,33 @@ occasionally arrive late, raise the wait with `result_wait_seconds`:
 
 This is independent of `enforce_block_policy`, which fails the step on the
 scan's findings rather than on the scan not running.
+
+## Scanning a multi-platform image built on the runner
+
+With `pull_image: false` the scanner reads the image from the local Docker
+daemon, which reports a single platform, so only that platform is scanned. To
+scan every platform of an image that was built on the runner and not pushed,
+export the build as an OCI image layout and pass the directory as `oci_layout`:
+
+```yaml
+- name: Build for every platform
+  run: |
+    docker buildx build \
+      --platform linux/amd64,linux/arm64 \
+      --output type=oci,dest=image-oci,tar=false \
+      .
+
+- name: Upwind Security ShiftLeft Scan
+  uses: upwindsecurity/shiftleft-create-image-scan-event-action@main
+  with:
+    upwind_client_id: ${{ secrets.UPWIND_CLIENT_ID }}
+    upwind_client_secret: ${{ secrets.UPWIND_CLIENT_SECRET }}
+    docker_image: 'your-docker-image:tag'
+    oci_layout: image-oci
+```
+
+`docker_image` is still required: it is the name the scan is recorded under.
+`pull_image` is ignored, and `oci_client` must stay `docker`.
 
 ## GitHub Code Scanning
 

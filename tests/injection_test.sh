@@ -71,7 +71,7 @@ for payload in "x\$(touch $MARK)" "x\`touch $MARK\`" "x\"; touch $MARK; echo \""
     INPUT_BLOCK_ON="$payload" INPUT_GITHUB_TOKEN="$payload" INPUT_PR_NUMBER="$payload"
     INPUT_REPO_NAME="$payload" MAIN_BRANCH="$payload" PR_ID="$payload" PR_LINK="$payload"
     GH_TOKEN="$payload" REPO="$payload" PR_NUMBER="$payload" UPWIND_URI="$payload"
-    OUTPUT_SARIF="$payload" INPUT_SARIF_DOCKERFILE="$payload"
+    OUTPUT_SARIF="$payload" INPUT_SARIF_DOCKERFILE="$payload" INPUT_OCI_LAYOUT="$payload"
   )
 
   run_step "validate [$payload]" "$(step_file 'Validate required inputs')" "${P[@]}" INPUT_ADD_COMMENT=true
@@ -138,5 +138,15 @@ grep -qxF -- '--output-sarif=upwind.sarif' "$WORK/shiftleft_args" && ok "output 
   || bad "output sarif not passed: $(cat "$WORK/shiftleft_args")"
 grep -qxF -- '--sarif-dockerfile=build/Dockerfile' "$WORK/shiftleft_args" && ok "sarif dockerfile passed to the CLI" \
   || bad "sarif dockerfile not passed: $(cat "$WORK/shiftleft_args")"
+
+# oci_layout: passed only when set, so older CLI binaries keep working.
+grep -q -- '--oci-layout' "$WORK/shiftleft_args" \
+  && bad "oci layout passed when unset: $(cat "$WORK/shiftleft_args")" \
+  || ok "oci layout omitted when unset"
+run_step "scan with oci layout" "$SCAN_STEP" OUTPUT_JSON=out.json FAIL_ON_SCAN_ERROR=false \
+  INPUT_OCI_LAYOUT='build/image oci' \
+  || bad "scan step failed: $(cat "$WORK/out")"
+grep -qxF -- '--oci-layout=build/image oci' "$WORK/shiftleft_args" && ok "oci layout passed to the CLI" \
+  || bad "oci layout not passed: $(cat "$WORK/shiftleft_args")"
 
 exit "$fail"
