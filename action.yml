@@ -25,9 +25,10 @@ inputs:
     description: >-
       Directory holding an OCI image layout to scan instead of pulling the
       image, for example a `docker buildx build --output type=oci,tar=false`
-      export. Every platform in the layout gets its own scan, so this is the
-      way to scan a multi-platform image that was built on the runner and not
-      pushed. `docker_image` still names the scan; `pull_image` is ignored and
+      export. Every platform in the layout gets its own scan (one platform
+      only when `perform_multiarchitecture_image_scan` is `false`), so this is
+      the way to scan a multi-platform image that was built on the runner and
+      not pushed. `docker_image` still names the scan; `pull_image` is ignored and
       `oci_client` must stay `docker`.
     required: false
   oci_client:

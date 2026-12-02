@@ -29,7 +29,7 @@ Inputs are passed to the scan as plain values and are never run as shell code. I
 | `docker_user`                          | No       | –               | Username for authenticating to the Docker registry.                                                                                 |
 | `docker_password`                      | No       | –               | Password for authenticating to the Docker registry.                                                                                 |
 | `pull_image`                           | No       | `true`          | Whether to pull the image. Set to `false` if the image is already available locally.                                                |
-| `oci_layout`                           | No       | –               | Directory holding an OCI image layout to scan instead of pulling the image. Every platform in the layout gets its own scan. See [Scanning a multi-platform image built on the runner](#scanning-a-multi-platform-image-built-on-the-runner). |
+| `oci_layout`                           | No       | –               | Directory holding an OCI image layout to scan instead of pulling the image. Every platform in the layout gets its own scan unless `perform_multiarchitecture_image_scan` is `false`. See [Scanning a multi-platform image built on the runner](#scanning-a-multi-platform-image-built-on-the-runner). |
 | `oci_client`                           | No       | `docker`        | Client used to pull the image. One of `docker`, `podman`, or `skopeo`. The binary must be installed and on the `PATH`.              |
 | `additional_registries`                | No       | –               | Comma-separated list of additional registries to associate with the scanned image.                                                  |
 | `output_json`                          | No       | `output.json`   | File location to write the JSON scan results to.                                                                                    |
@@ -183,6 +183,12 @@ scan every platform of an image that was built on the runner and not pushed,
 export the build as an OCI image layout and pass the directory as `oci_layout`:
 
 ```yaml
+- name: Set up QEMU
+  uses: docker/setup-qemu-action@v3
+
+- name: Set up Docker Buildx
+  uses: docker/setup-buildx-action@v3
+
 - name: Build for every platform
   run: |
     docker buildx build \
@@ -199,8 +205,14 @@ export the build as an OCI image layout and pass the directory as `oci_layout`:
     oci_layout: image-oci
 ```
 
+The Buildx setup step is needed because Docker's default builder cannot export
+an OCI layout or build for several platforms. QEMU is needed only when the
+Dockerfile runs commands for a platform other than the runner's own.
+
 `docker_image` is still required: it is the name the scan is recorded under.
-`pull_image` is ignored, and `oci_client` must stay `docker`.
+`pull_image` is ignored, and `oci_client` must stay `docker`. With
+`perform_multiarchitecture_image_scan: false` only one platform of the layout
+is scanned.
 
 ## GitHub Code Scanning
 
