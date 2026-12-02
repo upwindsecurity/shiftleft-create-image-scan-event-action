@@ -40,3 +40,36 @@ jobs:
           pr_number: ${{ github.event.number }}
           repo_name: ${{ github.repository }}
           add_comment: true
+
+  # Scans a two-platform image that exists only as an OCI layout on the runner.
+  Build-OCI-Layout:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v3
+      - name: Build a two-platform OCI layout
+        shell: bash
+        run: |
+          printf 'FROM alpine:3.20\n' | docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --output type=oci,dest=image-oci,tar=false \
+            -
+      - name: Execute Upwind CI scan plugin on the layout
+        uses: ./
+        with:
+          upwind_client_id: ${{ secrets.UPWIND_CLIENT_ID }}
+          upwind_client_secret: ${{ secrets.UPWIND_CLIENT_SECRET }}
+          upwind_uri: upwind.dev
+          docker_image: 'shiftleft-action-test/alpine-oci-layout:3.20'
+          oci_layout: image-oci
+      - name: Both platforms were scanned
+        shell: bash
+        run: |
+          for arch in amd64 arm64; do
+            if ! sudo grep -q "$arch" output.json; then
+              echo "::error::no $arch scan in output.json"
+              sudo cat output.json
+              exit 1
+            fi
+          done
