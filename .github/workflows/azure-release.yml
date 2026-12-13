@@ -1,23 +1,37 @@
 # Publishes the Upwind image scan Azure DevOps extension to the Visual Studio
 # Marketplace. The extension versions independently of the GitHub action
-# (`v*.*.*`) and the Bitbucket pipe (`bitbucket-v*.*.*`), in its own tag
-# namespaces:
-#   azure-dev-vX.Y.Z -> azure/vss-extension.dev.json (upwind-image-scan-dev, private)
-#   azure-vX.Y.Z     -> azure/vss-extension.json     (upwind-image-scan)
-# Customer pipelines pin the task major (`UpwindImageScan@1`) and float on every
-# 1.x.y release, so a customer tag reaches every pipeline on its next run: try
-# changes on an azure-dev tag first. Bump the major only for breaking changes.
+# (`v*.*.*`) and the Bitbucket pipe (`bitbucket-v*.*.*`).
+#
+# Two release flows:
+#   Customer release: run this workflow manually (workflow_dispatch) from main
+#     with the version X.Y.Z. It publishes azure/vss-extension.json
+#     (upwind-image-scan, public) and then creates the tag azure-vX.Y.Z as a
+#     record of what shipped - the tag does not trigger anything. The
+#     `marketplace` environment's deployment branch policy allows only main,
+#     so a run from any other ref cannot mint the publishing credential.
+#     (v1.0.0 and v1.0.1 predate this flow and shipped from PR-branch tags.)
+#   Dev release: push a tag azure-dev-vX.Y.Z on any branch. It publishes
+#     azure/vss-extension.dev.json (upwind-image-scan-dev, private) through
+#     the separate `marketplace-dev` environment.
+#
+# Customer pipelines pin the task major (`UpwindImageScan@1`) and float on
+# every 1.x.y release, so a customer release reaches every pipeline on its
+# next run: try changes on an azure-dev release first. Bump the major only
+# for breaking changes.
 #
 # Authenticates to the Marketplace with Microsoft Entra OIDC; there is no
-# stored secret. The job requests a GitHub OIDC token (environment
-# `marketplace`), azure/login exchanges it for an Entra token as the app
+# stored secret. The publish job requests a GitHub OIDC token for its
+# environment, azure/login exchanges it for an Entra token as the app
 # registration `upwind-marketplace-publisher-ci`, and the VSIX is uploaded
 # through the Marketplace Gallery REST API with that bearer token.
 # One-time setup:
-#   - The app has a federated credential with subject
+#   - The app has one federated credential per environment, with subjects
 #     repo:upwindsecurity/shiftleft-create-image-scan-event-action:environment:marketplace
+#     repo:upwindsecurity/shiftleft-create-image-scan-event-action:environment:marketplace-dev
 #     (issuer https://token.actions.githubusercontent.com,
-#     audience api://AzureADTokenExchange).
+#     audience api://AzureADTokenExchange). Entra matches the subject with a
+#     case-sensitive string compare against the environment name as written
+#     in this file: keep it lowercase here and in Entra.
 #   - The app's service principal is a member (Contributor) of the Marketplace
 #     publisher `upwindsecurity`.
 #   - Repo variables AZURE_MARKETPLACE_CLIENT_ID and AZURE_TENANT_ID hold the
@@ -27,11 +41,16 @@ name: Azure Task Release
 on:
   push:
     tags:
-      - 'azure-v*.*.*'
       - 'azure-dev-v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Customer release version X.Y.Z (publishes upwind-image-scan and creates tag azure-vX.Y.Z)'
+        required: true
 
 # Packaging runs third-party code from npm (tfx-cli), so it lives in its own
-# job with read-only permissions; only the publish job may mint an OIDC token.
+# job with read-only permissions; only the publish job may mint an OIDC token
+# and only the tag job may write contents.
 permissions:
   contents: read
 
@@ -42,7 +61,16 @@ jobs:
       version: ${{ steps.resolve.outputs.version }}
       publisher: ${{ steps.resolve.outputs.publisher }}
       ext_id: ${{ steps.resolve.outputs.ext_id }}
+      is_dev: ${{ steps.resolve.outputs.is_dev }}
     steps:
+      # The `marketplace` environment's branch policy is what enforces this;
+      # the check only fails fast with a clear message before packaging.
+      - name: Require customer releases to run from main
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Customer releases run from main; this run is on ${{ github.ref }}. Start the workflow from main."
+          exit 1
+
       - uses: actions/checkout@v6
 
       - name: Comment script tests
@@ -54,47 +82,46 @@ jobs:
       - name: Launcher tests
         run: bash azure/tests/run_launcher_tests.sh
 
-      # Derive VERSION and MANIFEST from the tag with an explicit match on the
-      # whole ref name, so an azure-dev-v* tag can never select the prod
-      # manifest. The version must be strictly numeric X.Y.Z.
-      - name: Resolve version and manifest from tag
+      # Customer releases take VERSION from the dispatch input; dev releases
+      # derive it from the tag with an explicit match on the whole ref name,
+      # so a dev run can never select the prod manifest. The version must be
+      # strictly numeric X.Y.Z.
+      - name: Resolve version and manifest
         id: resolve
         env:
+          EVENT: ${{ github.event_name }}
           TAG: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          if [[ "$TAG" =~ ^azure-dev-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            MANIFEST=azure/vss-extension.dev.json
-            IS_DEV=true
-          elif [[ "$TAG" =~ ^azure-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+          if [[ "$EVENT" == "workflow_dispatch" ]]; then
+            if [[ ! "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Version '$INPUT_VERSION' is not of the form X.Y.Z"
+              exit 1
+            fi
+            if git ls-remote --exit-code origin "refs/tags/azure-v$INPUT_VERSION" > /dev/null; then
+              echo "::error::Tag azure-v$INPUT_VERSION already exists: $INPUT_VERSION was already released. Pick the next version."
+              exit 1
+            fi
+            VERSION="$INPUT_VERSION"
             MANIFEST=azure/vss-extension.json
             IS_DEV=false
+          elif [[ "$TAG" =~ ^azure-dev-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            VERSION="${BASH_REMATCH[1]}"
+            MANIFEST=azure/vss-extension.dev.json
+            IS_DEV=true
           else
-            echo "::error::Unsupported tag '$TAG' (expected azure-vX.Y.Z or azure-dev-vX.Y.Z)"
+            echo "::error::Unsupported tag '$TAG' (expected azure-dev-vX.Y.Z; customer releases use workflow_dispatch)"
             exit 1
           fi
-          VERSION="${BASH_REMATCH[1]}"
           echo "Releasing $VERSION with $MANIFEST"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "MANIFEST=$MANIFEST" >> "$GITHUB_ENV"
           echo "IS_DEV=$IS_DEV" >> "$GITHUB_ENV"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "is_dev=$IS_DEV" >> "$GITHUB_OUTPUT"
           echo "publisher=$(jq -r '.publisher' "$MANIFEST")" >> "$GITHUB_OUTPUT"
           echo "ext_id=$(jq -r '.id' "$MANIFEST")" >> "$GITHUB_OUTPUT"
-
-      # Customer releases publish to every installed org, so the tagged commit
-      # must be reviewed code: on main. Dev tags (azure-dev-v*) are exempt -
-      # e2e releases the private dev extension from feature branches.
-      # (v1.0.0 and v1.0.1 predate this guard and were tagged from the PR branch.)
-      - name: Require the tag to point at main
-        if: env.IS_DEV == 'false'
-        run: |
-          set -euo pipefail
-          git fetch --no-tags origin main
-          if ! git merge-base --is-ancestor HEAD origin/main; then
-            echo "::error::Tag ${{ github.ref_name }} points at $(git rev-parse --short HEAD), which is not on main. Merge first, then tag from main."
-            exit 1
-          fi
 
       # Both versions must bump or Azure DevOps ignores the update: the
       # extension manifest version and the task.json version object.
@@ -154,7 +181,9 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     needs: package
-    environment: marketplace
+    # The Entra federated credential matches the environment name in the OIDC
+    # subject with a case-sensitive compare: these names stay lowercase.
+    environment: ${{ needs.package.outputs.is_dev == 'true' && 'marketplace-dev' || 'marketplace' }}
     permissions:
       id-token: write
     env:
@@ -217,3 +246,25 @@ jobs:
             exit 1
           fi
           echo "Published $PUBLISHER.$EXT_ID $VERSION (HTTP $CODE)"
+
+  # The azure-vX.Y.Z tag records what shipped; it is created after a
+  # successful customer publish instead of triggering one. GITHUB_TOKEN
+  # pushes never start other workflow runs, so this cannot retrigger
+  # anything.
+  tag:
+    runs-on: ubuntu-latest
+    needs: [package, publish]
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.package.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Create release tag
+        run: |
+          set -euo pipefail
+          gh api "repos/${{ github.repository }}/git/refs" \
+            --field ref="refs/tags/azure-v$VERSION" \
+            --field sha="${{ github.sha }}"
+          echo "Created tag azure-v$VERSION at ${{ github.sha }}"
